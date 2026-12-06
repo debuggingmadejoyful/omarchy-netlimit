@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "dovijoel.netlimit",
+  "name": "Net Limit",
+  "version": "0.4.1",
+  "author": "Dovi Joel",
+  "license": "MIT",
+  "description": "Caps download and upload speed on the active network interface from the bar. Left click picks the rates, right click turns the cap on or off.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Net Limit",
+    "description": "Network speed limiter for the active interface.",
+    "category": "Tools",
+    "aliases": [
+      "netlimit",
+      "bandwidth",
+      "throttle",
+      "speed limit"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "unit": "Mbit/s"
+    },
+    "schema": [
+      {
+        "key": "unit",
+        "type": "enum",
+        "label": "Rate unit",
+        "options": [
+          "Mbit/s",
+          "MB/s"
+        ],
+        "defaultValue": "Mbit/s",
+        "description": "Show rates and presets in megabits or megabytes per second."
+      }
+    ]
+  }
+}

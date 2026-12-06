@@ -1,0 +1,19 @@
+{
+  "title": "Speed limit",
+  "download": "Download (%1)",
+  "upload": "Upload (%1)",
+  "unlimited": "Off",
+  "rate.mbit": "%1 Mbit/s",
+  "rate.kbit": "%1 kbit/s",
+  "rate.none": "unlimited",
+  "tooltip.off": "Speed limit off",
+  "tooltip.on": "Speed limit: %1 down, %2 up",
+  "status.off": "No limit applied",
+  "status.on": "Limiting %1",
+  "status.stale": "Limit is on %1 but traffic now leaves through %2. Turn it off and on to move it.",
+  "status.missing": "The helper is not installed. Run install.sh in the plugin folder.",
+  "status.failed": "Could not change the limit. Check that install.sh has been run.",
+  "rate.mbyte": "%1 MB/s",
+  "rate.kbyte": "%1 kB/s",
+  "custom": "Custom"
+}

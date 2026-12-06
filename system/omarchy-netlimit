@@ -1,0 +1,133 @@
+#!/bin/bash
+set -Eeuo pipefail
+PATH=/usr/bin:/usr/sbin
+
+readonly IFB=ifb-netlimit
+readonly HANDLE=4e4c:
+readonly RUN_DIR=/run/omarchy-netlimit
+readonly STATE_DIR=/var/lib/omarchy-netlimit
+readonly MIN_KBIT=256
+readonly MAX_KBIT=10000000
+
+usage() {
+  echo "Usage: omarchy-netlimit status | off | set <down-kbit> <up-kbit>" >&2
+  exit 2
+}
+
+default_iface() {
+  local iface
+  iface=$(ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+  if [[ -z $iface ]]; then
+    iface=$(ip -6 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+  fi
+  echo "$iface"
+}
+
+has_egress_cap() {
+  tc qdisc show dev "$1" root 2>/dev/null | grep -q "^qdisc cake $HANDLE "
+}
+
+has_ingress_cap() {
+  tc filter show dev "$1" ingress 2>/dev/null | grep -q "$IFB"
+}
+
+valid_rate() {
+  [[ $1 =~ ^[0-9]{1,8}$ ]] || return 1
+  local rate=$((10#$1))
+  ((rate == 0 || (rate >= MIN_KBIT && rate <= MAX_KBIT)))
+}
+
+clear_caps() {
+  local path iface
+  for path in /sys/class/net/*; do
+    iface=${path##*/}
+    [[ $iface == "$IFB" ]] && continue
+    if has_egress_cap "$iface"; then
+      tc qdisc del dev "$iface" root 2>/dev/null || true
+    fi
+    if has_ingress_cap "$iface"; then
+      tc qdisc del dev "$iface" ingress 2>/dev/null || true
+    fi
+  done
+  ip link del "$IFB" 2>/dev/null || true
+  rm -f "$RUN_DIR/active"
+}
+
+apply_caps() {
+  local down=$((10#$1)) up=$((10#$2)) iface
+  if ((down == 0 && up == 0)); then
+    clear_caps
+    return
+  fi
+  iface=$(default_iface)
+  if [[ -z $iface || ! -e /sys/class/net/$iface ]]; then
+    echo "No default network interface" >&2
+    exit 1
+  fi
+  clear_caps
+  trap clear_caps ERR
+  if ((up > 0)); then
+    tc qdisc replace dev "$iface" root handle "$HANDLE" cake bandwidth "${up}kbit"
+  fi
+  if ((down > 0)); then
+    ip link add "$IFB" type ifb
+    ip link set "$IFB" up
+    tc qdisc add dev "$iface" handle ffff: ingress
+    tc filter add dev "$iface" parent ffff: protocol all matchall action mirred egress redirect dev "$IFB"
+    tc qdisc replace dev "$IFB" root handle "$HANDLE" cake bandwidth "${down}kbit" ingress
+  fi
+  trap - ERR
+  install -d -m 0755 "$RUN_DIR" "$STATE_DIR"
+  echo "$iface $down $up" >"$RUN_DIR/active"
+  echo "$down $up" >"$STATE_DIR/last"
+  chmod 0644 "$RUN_DIR/active" "$STATE_DIR/last"
+}
+
+print_status() {
+  local iface="" down=0 up=0 last_down=0 last_up=0 limited=false route
+  route=$(default_iface)
+  if [[ -r $RUN_DIR/active ]]; then
+    read -r iface down up <"$RUN_DIR/active" || true
+    if [[ $iface =~ ^[a-zA-Z0-9_.-]{1,15}$ && $down =~ ^[0-9]{1,8}$ && $up =~ ^[0-9]{1,8}$ ]] \
+      && { has_egress_cap "$iface" || has_ingress_cap "$iface"; }; then
+      limited=true
+    else
+      iface="" down=0 up=0
+    fi
+  fi
+  if [[ -r $STATE_DIR/last ]]; then
+    read -r last_down last_up <"$STATE_DIR/last" || true
+    [[ $last_down =~ ^[0-9]{1,8}$ && $last_up =~ ^[0-9]{1,8}$ ]] || { last_down=0 last_up=0; }
+  fi
+  [[ $route =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || route=""
+  printf '{"limited":%s,"iface":"%s","defaultIface":"%s","down":%d,"up":%d,"lastDown":%d,"lastUp":%d}\n' \
+    "$limited" "$iface" "$route" "$((10#$down))" "$((10#$up))" "$((10#$last_down))" "$((10#$last_up))"
+}
+
+require_root() {
+  if ((EUID != 0)); then
+    echo "This action needs root" >&2
+    exit 1
+  fi
+}
+
+case "${1:-}" in
+  status)
+    (($# == 1)) || usage
+    print_status
+    ;;
+  off)
+    (($# == 1)) || usage
+    require_root
+    clear_caps
+    ;;
+  set)
+    (($# == 3)) || usage
+    valid_rate "$2" && valid_rate "$3" || usage
+    require_root
+    apply_caps "$2" "$3"
+    ;;
+  *)
+    usage
+    ;;
+esac
