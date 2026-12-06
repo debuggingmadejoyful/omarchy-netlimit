@@ -2,8 +2,6 @@
 
 An Omarchy bar widget that caps download and upload speed on the active network interface. Left click opens the rate picker. Right click turns the cap on or off and remembers the last rates.
 
-It is useful when one machine is taking the whole connection, for example during a large download while someone else is on a call.
-
 ## Install
 
 ```
