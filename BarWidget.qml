@@ -7,7 +7,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "dovijoel.netlimit"
+  moduleName: "debuggingmadejoyful.netlimit"
 
   readonly property string helper: "/usr/local/bin/omarchy-netlimit"
   readonly property bool inBytes: String(setting("unit", "Mbit/s")) === "MB/s"

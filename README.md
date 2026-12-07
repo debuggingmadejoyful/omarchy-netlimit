@@ -6,7 +6,7 @@ An Omarchy bar widget that caps download and upload speed on the active network 
 
 ```
 omarchy plugin add https://github.com/debuggingmadejoyful/omarchy-netlimit --enable
-~/.config/omarchy/plugins/dovijoel.netlimit/install.sh
+~/.config/omarchy/plugins/debuggingmadejoyful.netlimit/install.sh
 ```
 
 The first command adds the widget. It can show status but cannot change anything until the second command has run.
@@ -59,11 +59,15 @@ Omarchy ships all four.
 ## Uninstall
 
 ```
-~/.config/omarchy/plugins/dovijoel.netlimit/uninstall.sh
-omarchy plugin remove dovijoel.netlimit
+~/.config/omarchy/plugins/debuggingmadejoyful.netlimit/uninstall.sh
+omarchy plugin remove debuggingmadejoyful.netlimit
 ```
 
 The first command turns the cap off and removes the helper, the sudoers rule and the saved state. The second removes the widget.
+
+## Upgrading from 0.4
+
+The plugin id changed from `dovijoel.netlimit` to `debuggingmadejoyful.netlimit`. Remove the old plugin with `omarchy plugin remove dovijoel.netlimit`, then follow Install above. The helper and your saved rates stay in place.
 
 ## Licence
 
