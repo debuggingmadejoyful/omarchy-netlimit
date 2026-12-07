@@ -28,7 +28,7 @@ BarWidget {
   property bool failed: false
   property bool blocked: false
   property bool helperOutdated: false
-  readonly property int expectedHelperVersion: 2
+  readonly property int expectedHelperVersion: 3
   readonly property int foreignQdiscExitCode: 3
   property bool selectionLoaded: false
   property string limitedIface: ""

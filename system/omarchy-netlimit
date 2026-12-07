@@ -7,7 +7,7 @@ readonly HANDLE=4e4c:
 readonly RUN_DIR=/run/omarchy-netlimit
 readonly STATE_DIR=/var/lib/omarchy-netlimit
 readonly LOCK=/run/omarchy-netlimit.lock
-readonly VERSION=2
+readonly VERSION=3
 readonly DEFAULT_QDISCS="noqueue pfifo_fast pfifo fq fq_codel mq"
 readonly EXIT_FOREIGN_QDISC=3
 readonly MIN_KBIT=256
@@ -27,16 +27,50 @@ default_iface() {
   echo "$iface"
 }
 
-has_egress_cap() {
-  local root_qdisc
-  root_qdisc=$(tc qdisc show dev "$1" root 2>/dev/null) || return 1
-  [[ $root_qdisc == "qdisc cake $HANDLE "* ]]
+RECORD_IFACE=""
+RECORD_DOWN=0
+RECORD_UP=0
+RECORD_EGRESS=0
+RECORD_INGRESS=0
+RECORD_IFB_INDEX=0
+
+forget_record() {
+  RECORD_IFACE=""
+  RECORD_DOWN=0
+  RECORD_UP=0
+  RECORD_EGRESS=0
+  RECORD_INGRESS=0
+  RECORD_IFB_INDEX=0
 }
 
-has_ingress_cap() {
-  local filters
-  filters=$(tc filter show dev "$1" ingress 2>/dev/null) || return 1
-  [[ $filters == *"to device $IFB)"* ]]
+load_record() {
+  local iface="" down="" up="" egress="" ingress="" ifb_index=""
+  forget_record
+  [[ -r $RUN_DIR/active ]] || return 1
+  read -r iface down up egress ingress ifb_index <"$RUN_DIR/active" || true
+  [[ $iface =~ ^[a-zA-Z0-9_.-]{1,15}$ && $down =~ ^[0-9]{1,8}$ && $up =~ ^[0-9]{1,8}$ ]] || return 1
+  [[ $egress =~ ^[01]$ && $ingress =~ ^[01]$ && $ifb_index =~ ^[0-9]{1,9}$ ]] || return 1
+  RECORD_IFACE=$iface
+  RECORD_DOWN=$((10#$down))
+  RECORD_UP=$((10#$up))
+  RECORD_EGRESS=$egress
+  RECORD_INGRESS=$ingress
+  RECORD_IFB_INDEX=$((10#$ifb_index))
+}
+
+save_record() {
+  local staged
+  install -d -m 0755 "$RUN_DIR"
+  staged=$(mktemp "$RUN_DIR/active.XXXXXX")
+  echo "$RECORD_IFACE $RECORD_DOWN $RECORD_UP $RECORD_EGRESS $RECORD_INGRESS $RECORD_IFB_INDEX" >"$staged"
+  chmod 0644 "$staged"
+  mv -f "$staged" "$RUN_DIR/active"
+}
+
+current_ifb_index() {
+  local index=0
+  [[ -r /sys/class/net/$IFB/ifindex ]] && read -r index <"/sys/class/net/$IFB/ifindex"
+  echo "$index"
 }
 
 root_qdisc_kind() {
@@ -45,29 +79,58 @@ root_qdisc_kind() {
   [[ $root_qdisc =~ ^qdisc\ ([a-z_]+)\  ]] && echo "${BASH_REMATCH[1]}"
 }
 
-root_qdisc_is_ours_or_default() {
+root_qdisc_is_default() {
   local kind
-  has_egress_cap "$1" && return 0
   kind=$(root_qdisc_kind "$1")
   [[ -z $kind || " $DEFAULT_QDISCS " == *" $kind "* ]]
 }
 
-has_foreign_ingress() {
+root_qdisc_is_our_cake() {
+  local root_qdisc
+  root_qdisc=$(tc qdisc show dev "$1" root 2>/dev/null) || return 1
+  [[ $root_qdisc == "qdisc cake $HANDLE "* ]]
+}
+
+has_ingress_qdisc() {
   local ingress_qdisc
-  has_ingress_cap "$1" && return 1
   ingress_qdisc=$(tc qdisc show dev "$1" ingress 2>/dev/null) || return 1
   [[ -n $ingress_qdisc ]]
 }
 
-refuse_foreign_qdiscs() {
+ingress_holds_only_our_redirect() {
+  local filters
+  filters=$(tc filter show dev "$1" ingress 2>/dev/null) || return 1
+  [[ -z $filters || $filters == *"to device $IFB)"* ]]
+}
+
+owns_ifb() {
+  ((RECORD_IFB_INDEX > 0)) && [[ $(current_ifb_index) == "$RECORD_IFB_INDEX" ]]
+}
+
+owns_egress() {
+  ((RECORD_EGRESS == 1)) && [[ $1 == "$RECORD_IFACE" ]] && root_qdisc_is_our_cake "$1"
+}
+
+owns_ingress() {
+  ((RECORD_INGRESS == 1)) && [[ $1 == "$RECORD_IFACE" ]] && owns_ifb \
+    && has_ingress_qdisc "$1" && ingress_holds_only_our_redirect "$1"
+}
+
+refuse() {
+  echo "$1" >&2
+  exit "$EXIT_FOREIGN_QDISC"
+}
+
+refuse_collisions() {
   local iface=$1 down=$2 up=$3
-  if ((up > 0)) && ! root_qdisc_is_ours_or_default "$iface"; then
-    echo "$iface already has its own $(root_qdisc_kind "$iface") qdisc. Remove it before setting an upload limit." >&2
-    exit "$EXIT_FOREIGN_QDISC"
+  if ((up > 0)) && ! owns_egress "$iface" && ! root_qdisc_is_default "$iface"; then
+    refuse "$iface already has its own $(root_qdisc_kind "$iface") qdisc. Remove it before setting an upload limit."
   fi
-  if ((down > 0)) && has_foreign_ingress "$iface"; then
-    echo "$iface already has its own ingress qdisc. Remove it before setting a download limit." >&2
-    exit "$EXIT_FOREIGN_QDISC"
+  if ((down > 0)) && ! owns_ingress "$iface" && has_ingress_qdisc "$iface"; then
+    refuse "$iface already has its own ingress qdisc. Remove it before setting a download limit."
+  fi
+  if ((down > 0)) && [[ -e /sys/class/net/$IFB ]] && ! owns_ifb; then
+    refuse "A network device named $IFB already exists and was not created by this helper. Remove it before setting a download limit."
   fi
 }
 
@@ -83,19 +146,19 @@ valid_rate() {
 }
 
 clear_caps() {
-  local path iface
-  for path in /sys/class/net/*; do
-    iface=${path##*/}
-    [[ $iface == "$IFB" ]] && continue
-    if has_egress_cap "$iface"; then
-      tc qdisc del dev "$iface" root 2>/dev/null || true
+  if load_record; then
+    if owns_ingress "$RECORD_IFACE"; then
+      tc qdisc del dev "$RECORD_IFACE" ingress 2>/dev/null || true
     fi
-    if has_ingress_cap "$iface"; then
-      tc qdisc del dev "$iface" ingress 2>/dev/null || true
+    if owns_egress "$RECORD_IFACE"; then
+      tc qdisc del dev "$RECORD_IFACE" root 2>/dev/null || true
     fi
-  done
-  ip link del "$IFB" 2>/dev/null || true
+    if owns_ifb; then
+      ip link del "$IFB" 2>/dev/null || true
+    fi
+  fi
   rm -f "$RUN_DIR/active"
+  forget_record
 }
 
 apply_caps() {
@@ -109,38 +172,45 @@ apply_caps() {
     echo "No default network interface" >&2
     exit 1
   fi
-  refuse_foreign_qdiscs "$iface" "$down" "$up"
+  load_record || true
+  refuse_collisions "$iface" "$down" "$up"
   clear_caps
   trap clear_caps ERR
   trap 'clear_caps; exit 1' INT TERM
+  RECORD_IFACE=$iface
+  RECORD_DOWN=$down
+  RECORD_UP=$up
+  save_record
   if ((up > 0)); then
-    tc qdisc replace dev "$iface" root handle "$HANDLE" cake bandwidth "${up}kbit"
+    tc qdisc add dev "$iface" root handle "$HANDLE" cake bandwidth "${up}kbit"
+    RECORD_EGRESS=1
+    save_record
   fi
   if ((down > 0)); then
     ip link add "$IFB" type ifb
+    RECORD_IFB_INDEX=$(current_ifb_index)
+    save_record
     ip link set "$IFB" up
     tc qdisc add dev "$iface" handle ffff: ingress
+    RECORD_INGRESS=1
+    save_record
     tc filter add dev "$iface" parent ffff: protocol all matchall action mirred egress redirect dev "$IFB"
-    tc qdisc replace dev "$IFB" root handle "$HANDLE" cake bandwidth "${down}kbit" ingress
+    tc qdisc add dev "$IFB" root handle "$HANDLE" cake bandwidth "${down}kbit" ingress
   fi
   trap - ERR INT TERM
-  install -d -m 0755 "$RUN_DIR" "$STATE_DIR"
-  echo "$iface $down $up" >"$RUN_DIR/active"
+  install -d -m 0755 "$STATE_DIR"
   echo "$down $up" >"$STATE_DIR/last"
-  chmod 0644 "$RUN_DIR/active" "$STATE_DIR/last"
+  chmod 0644 "$STATE_DIR/last"
 }
 
 print_status() {
   local iface="" down=0 up=0 last_down=0 last_up=0 limited=false route
   route=$(default_iface)
-  if [[ -r $RUN_DIR/active ]]; then
-    read -r iface down up <"$RUN_DIR/active" || true
-    if [[ $iface =~ ^[a-zA-Z0-9_.-]{1,15}$ && $down =~ ^[0-9]{1,8}$ && $up =~ ^[0-9]{1,8}$ ]] \
-      && { has_egress_cap "$iface" || has_ingress_cap "$iface"; }; then
-      limited=true
-    else
-      iface="" down=0 up=0
-    fi
+  if load_record && { owns_egress "$RECORD_IFACE" || owns_ingress "$RECORD_IFACE"; }; then
+    limited=true
+    iface=$RECORD_IFACE
+    down=$RECORD_DOWN
+    up=$RECORD_UP
   fi
   if [[ -r $STATE_DIR/last ]]; then
     read -r last_down last_up <"$STATE_DIR/last" || true
@@ -148,7 +218,7 @@ print_status() {
   fi
   [[ $route =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || route=""
   printf '{"version":%d,"limited":%s,"iface":"%s","defaultIface":"%s","down":%d,"up":%d,"lastDown":%d,"lastUp":%d}\n' \
-    "$VERSION" "$limited" "$iface" "$route" "$((10#$down))" "$((10#$up))" "$((10#$last_down))" "$((10#$last_up))"
+    "$VERSION" "$limited" "$iface" "$route" "$down" "$up" "$((10#$last_down))" "$((10#$last_up))"
 }
 
 require_root() {

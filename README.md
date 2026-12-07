@@ -13,7 +13,7 @@ The first command adds the widget. It can show status but cannot change anything
 
 `install.sh` asks for sudo once. It copies the helper to `/usr/local/bin/omarchy-netlimit` as root, adds a sudoers rule for your user in `/etc/sudoers.d/omarchy-netlimit`, and puts the widget in the right section of the bar. It changes nothing else.
 
-Run `install.sh` again after `omarchy plugin update`. The root copy of the helper is not updated by the plugin update, and the widget tells you when the two no longer match.
+Run `install.sh` again after `omarchy plugin update`. It turns any active limit off before replacing the helper. The root copy of the helper is not updated by the plugin update, and the widget tells you when the two no longer match.
 
 ## How it works
 
@@ -35,7 +35,9 @@ The cap applies to everything on the interface, including traffic to other machi
 
 Only the interface with the default route is shaped. If the route moves, for example from Wi-Fi to Ethernet or onto a VPN that takes over the default route, the widget says so and asks you to turn the limit off and on again.
 
-The helper replaces the kernel's default qdisc and nothing else. If the interface already has a root qdisc or an ingress qdisc that you or another tool set up, the helper refuses and leaves it alone.
+The helper replaces the kernel's default qdisc and nothing else. If the interface already has a root qdisc or an ingress qdisc that you or another tool set up, or a device named `ifb-netlimit` already exists, the helper refuses and leaves it alone.
+
+The helper records what it creates in `/run/omarchy-netlimit/active`: the interface, whether it added the upload qdisc and the ingress qdisc, and the kernel index of its IFB device. `off` reads that record and removes only those things, after checking each one still matches. It never scans other interfaces, and it does not treat a matching qdisc handle or device name as its own. If the record is missing, `off` removes nothing.
 
 The cap does not survive a reboot. The last rates are kept in `/var/lib/omarchy-netlimit/last`, so right click brings them back.
 

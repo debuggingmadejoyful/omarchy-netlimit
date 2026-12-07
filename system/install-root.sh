@@ -18,6 +18,9 @@ rule=/etc/sudoers.d/omarchy-netlimit
 staged=$(mktemp)
 trap 'rm -f "$staged"' EXIT
 
+if [[ -x $helper ]]; then
+  "$helper" off >/dev/null 2>&1 || true
+fi
 install -D -o root -g root -m 0755 "$source_dir/omarchy-netlimit" "$helper"
 install -d -o root -g root -m 0755 /var/lib/omarchy-netlimit
 

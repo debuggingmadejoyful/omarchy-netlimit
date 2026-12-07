@@ -54,6 +54,7 @@ ifb_exists() {
 
 reset_network() {
   "$helper" off >/dev/null 2>&1
+  rm -f /run/omarchy-netlimit/active
   tc qdisc del dev wan0 root 2>/dev/null
   tc qdisc del dev wan0 ingress 2>/dev/null
   tc qdisc del dev lan0 ingress 2>/dev/null
@@ -124,6 +125,65 @@ tc filter add dev lan0 parent ffff: protocol all matchall action mirred egress r
 "$helper" off >/dev/null 2>&1
 check "off keeps a redirect to a similarly named device" bash -c "tc filter show dev lan0 ingress | grep -q ifb-netlimit2"
 check "off keeps the similarly named device" test -e /sys/class/net/ifb-netlimit2
+reset_network
+
+echo "Resources that only look like ours"
+tc qdisc add dev lan0 root handle 4e4c: cake bandwidth 7mbit
+"$helper" set 1000 1000 >/dev/null 2>&1
+"$helper" off >/dev/null 2>&1
+check "off keeps a cake with our handle on an interface we never shaped" bash -c "tc qdisc show dev lan0 root | grep -q '^qdisc cake 4e4c: .*bandwidth 7Mbit'"
+tc qdisc del dev lan0 root 2>/dev/null
+reset_network
+
+tc qdisc add dev wan0 root handle 4e4c: cake bandwidth 7mbit
+rc=0
+"$helper" set 0 1000 >/dev/null 2>&1 || rc=$?
+check "set refuses a cake with our handle that we did not create" test "$rc" = 3
+check "that cake keeps its own rate" bash -c "tc qdisc show dev wan0 root | grep -q 'bandwidth 7Mbit'"
+"$helper" off >/dev/null 2>&1
+check "off leaves that cake in place" bash -c "tc qdisc show dev wan0 root | grep -q 'bandwidth 7Mbit'"
+check "status does not claim that cake" test "$(status_field limited)" = false
+tc qdisc del dev wan0 root 2>/dev/null
+reset_network
+
+ip link add ifb-netlimit type ifb
+ip link set ifb-netlimit up
+foreign_ifindex=$(cat /sys/class/net/ifb-netlimit/ifindex)
+rc=0
+"$helper" set 1000 0 >/dev/null 2>&1 || rc=$?
+check "set refuses when a device with our IFB name already exists" test "$rc" = 3
+check "nothing was attached to the default interface" bash -c "! tc qdisc show dev wan0 | grep -q ingress"
+"$helper" off >/dev/null 2>&1
+check "off does not delete a device we did not create" test "$(cat /sys/class/net/ifb-netlimit/ifindex 2>/dev/null)" = "$foreign_ifindex"
+tc qdisc add dev lan0 handle ffff: ingress
+tc filter add dev lan0 parent ffff: protocol all matchall action mirred egress redirect dev ifb-netlimit
+"$helper" off >/dev/null 2>&1
+check "off keeps someone else's redirect to that device" bash -c "tc filter show dev lan0 ingress | grep -q 'to device ifb-netlimit)'"
+tc qdisc del dev lan0 ingress 2>/dev/null
+ip link del ifb-netlimit 2>/dev/null
+reset_network
+
+"$helper" set 1000 1000 >/dev/null 2>&1
+ip link del ifb-netlimit
+ip link add ifb-netlimit type ifb
+replacement_ifindex=$(cat /sys/class/net/ifb-netlimit/ifindex)
+"$helper" off >/dev/null 2>&1
+check "off does not delete a device that replaced ours" test "$(cat /sys/class/net/ifb-netlimit/ifindex 2>/dev/null)" = "$replacement_ifindex"
+check "off still removed our upload cake" bash -c "! tc qdisc show dev wan0 root | grep -q 'cake 4e4c:'"
+ip link del ifb-netlimit 2>/dev/null
+tc qdisc del dev wan0 ingress 2>/dev/null
+reset_network
+
+"$helper" set 1000 1000 >/dev/null 2>&1
+rm -f /run/omarchy-netlimit/active
+"$helper" off >/dev/null 2>&1
+check "without its record, off removes nothing" bash -c "tc qdisc show dev wan0 root | grep -q 'cake 4e4c:' && test -e /sys/class/net/ifb-netlimit"
+rc=0
+"$helper" set 2000 2000 >/dev/null 2>&1 || rc=$?
+check "without its record, set refuses" test "$rc" = 3
+tc qdisc del dev wan0 root 2>/dev/null
+tc qdisc del dev wan0 ingress 2>/dev/null
+ip link del ifb-netlimit 2>/dev/null
 reset_network
 
 echo "Helper version"
