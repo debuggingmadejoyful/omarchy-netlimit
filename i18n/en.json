@@ -15,5 +15,7 @@
   "status.failed": "Could not change the limit. Check that install.sh has been run.",
   "rate.mbyte": "%1 MB/s",
   "rate.kbyte": "%1 kB/s",
-  "custom": "Custom"
+  "custom": "Custom",
+  "status.outdated": "The helper is older than the widget. Run install.sh in the plugin folder again.",
+  "status.blocked": "This interface already has its own traffic shaping, so no limit was applied."
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dovijoel.netlimit",
   "name": "Net Limit",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "author": "Dovi Joel",
   "license": "MIT",
   "description": "Caps download and upload speed on the active network interface from the bar. Left click picks the rates, right click turns the cap on or off.",

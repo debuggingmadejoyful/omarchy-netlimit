@@ -26,6 +26,10 @@ BarWidget {
   property bool helperFound: false
   property bool limited: false
   property bool failed: false
+  property bool blocked: false
+  property bool helperOutdated: false
+  readonly property int expectedHelperVersion: 2
+  readonly property int foreignQdiscExitCode: 3
   property bool selectionLoaded: false
   property string limitedIface: ""
   property string routeIface: ""
@@ -111,6 +115,7 @@ BarWidget {
       return
     }
     helperFound = true
+    helperOutdated = parsed.version !== expectedHelperVersion
     limited = parsed.limited === true
     limitedIface = cleanIface(parsed.iface)
     routeIface = cleanIface(parsed.defaultIface)
@@ -143,6 +148,7 @@ BarWidget {
 
   function send(args) {
     failed = false
+    blocked = false
     if (applyProc.running) {
       queuedCommand = args
       return
@@ -210,6 +216,8 @@ BarWidget {
 
   readonly property string unitLabel: inBytes ? "MB/s" : "Mbit/s"
   readonly property string statusLine: !helperFound ? strings.t("status.missing")
+    : helperOutdated ? strings.t("status.outdated")
+    : blocked ? strings.t("status.blocked")
     : failed ? strings.t("status.failed")
     : stale ? strings.t("status.stale").arg(limitedIface).arg(routeIface)
     : limited ? strings.t("status.on").arg(limitedIface)
@@ -256,7 +264,8 @@ BarWidget {
   Process {
     id: applyProc
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.failed = true
+      if (exitCode === root.foreignQdiscExitCode) root.blocked = true
+      else if (exitCode !== 0) root.failed = true
       if (root.queuedCommand) {
         var next = root.queuedCommand
         root.queuedCommand = null
@@ -336,7 +345,7 @@ BarWidget {
         textFormat: Text.PlainText
         text: root.statusLine
         color: Commons.Color.popups.text
-        opacity: root.failed || root.stale || !root.helperFound ? 1.0 : 0.6
+        opacity: root.failed || root.blocked || root.helperOutdated || root.stale || !root.helperFound ? 1.0 : 0.6
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
         wrapMode: Text.WordWrap

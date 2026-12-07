@@ -3,8 +3,8 @@ set -euo pipefail
 PATH=/usr/bin:/usr/sbin
 
 user=${1:-}
-if [[ ! $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || ! id "$user" >/dev/null 2>&1; then
-  echo "Usage: install-root.sh <username>" >&2
+if [[ ! $user =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,31}$ ]] || ! id "$user" >/dev/null 2>&1; then
+  echo "install-root.sh needs the name of an existing user, got '$user'" >&2
   exit 2
 fi
 if ((EUID != 0)); then
